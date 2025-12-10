@@ -3,6 +3,8 @@
 import { patch } from "@web/core/utils/patch";
 import { PosPrinterService } from "@point_of_sale/app/printer/pos_printer_service";
 import { _t } from "@web/core/l10n/translation";
+import { OrderReceipt } from "@point_of_sale/app/screens/receipt_screen/receipt/order_receipt";
+import { PosStore } from "@point_of_sale/app/store/pos_store";
 
 console.log("=== Epson Network Printer Module Loaded ===");
 
@@ -37,15 +39,16 @@ class EpsonNetworkPrinter {
         console.log(`EpsonNetworkPrinter (${this.printerType}).printReceipt called`);
         try {
             // Fetch logo ESC/POS data from backend (only for POS printer, not kitchen)
+            // REMOVED at user request
             let logoData = [];
-            if (this.printerType === "pos" && this.config.id) {
-                try {
-                    logoData = await this.orm.call("pos.config", "get_logo_escpos_data", [this.config.id]);
-                    console.log(`Logo data received: ${logoData.length} bytes`);
-                } catch (e) {
-                    console.warn("Could not fetch logo data:", e);
-                }
-            }
+            /* if (this.printerType === "pos" && this.config.id) {
+                 try {
+                     logoData = await this.orm.call("pos.config", "get_logo_escpos_data", [this.config.id]);
+                     console.log(`Logo data received: ${logoData.length} bytes`);
+                 } catch (e) {
+                     console.warn("Could not fetch logo data:", e);
+                 }
+             } */
 
             const payload = this._generateEscPosPayload(receipt, logoData);
             console.log(`Sending to ${this.printerType} printer:`, this.printerIp, ":", this.printerPort);
@@ -99,20 +102,65 @@ class EpsonNetworkPrinter {
         // Parse receipt HTML for structured data
         const receiptData = this._parseReceiptHtml(receiptEl);
 
-        // Center align for header
-        buffer.push(0x1b, 0x61, 0x01); // ESC a 1 - Center align
+        // --- Header Section (Company Info) ---
 
-        // Bold on for header
-        buffer.push(0x1b, 0x45, 0x01); // ESC E 1 - Bold on
+        // Company Name (Bold)
+        if (receiptData.companyName) {
+            buffer.push(0x1b, 0x45, 0x01); // Bold on
+            this._addText(buffer, receiptData.companyName);
+            buffer.push(0x1b, 0x45, 0x00); // Bold off
+            buffer.push(0x0a);
+        }
 
-        // Print header (store name, etc)
+        // Contact Info (Phone, Email, Website)
+        if (receiptData.companyPhone) {
+            this._addText(buffer, `Tel: ${receiptData.companyPhone}`);
+            buffer.push(0x0a);
+        }
+        if (receiptData.companyEmail) {
+            this._addText(buffer, receiptData.companyEmail);
+            buffer.push(0x0a);
+        }
+        if (receiptData.companyWebsite) {
+            this._addText(buffer, receiptData.companyWebsite);
+            buffer.push(0x0a);
+        }
+
+        // Separator
+        if (receiptData.companyName || receiptData.companyPhone) {
+            buffer.push(0x0a);
+        }
+
+        // --- Order Info ---
+
+        // Order Number (Prominent) - using Tracking Number (e.g. "1")
+        if (receiptData.orderNumber) {
+            buffer.push(0x1b, 0x61, 0x01); // Center align
+            buffer.push(0x1d, 0x21, 0x11); // Double height & width
+            this._addText(buffer, `Order ${receiptData.orderNumber}`);
+            buffer.push(0x1d, 0x21, 0x00); // Normal size
+            buffer.push(0x0a, 0x0a);
+        } else if (receiptData.orderName) {
+            // Fallback to full order ref if no tracking number
+            buffer.push(0x1b, 0x61, 0x01); // Center align
+            this._addText(buffer, receiptData.orderName);
+            buffer.push(0x0a, 0x0a);
+        }
+
+        // Date
+        if (receiptData.date) {
+            buffer.push(0x1b, 0x61, 0x01); // Center align
+            this._addText(buffer, receiptData.date);
+            buffer.push(0x0a);
+        }
+
+        // Bold on for main header text (if any remaining)
+        buffer.push(0x1b, 0x45, 0x01); // Bold on
         if (receiptData.header) {
             this._addText(buffer, receiptData.header);
             buffer.push(0x0a);
         }
-
-        // Bold off
-        buffer.push(0x1b, 0x45, 0x00); // ESC E 0 - Bold off
+        buffer.push(0x1b, 0x45, 0x00); // Bold off
 
         // Left align for content
         buffer.push(0x1b, 0x61, 0x00); // ESC a 0 - Left align
@@ -153,9 +201,29 @@ class EpsonNetworkPrinter {
     }
 
     _addText(buffer, text) {
-        for (const char of text) {
-            const code = char.charCodeAt(0);
-            buffer.push(code < 128 ? code : 0x3f);
+        // Pre-process text to handle common non-ASCII characters
+        const cleanText = text
+            // Replace ALL unicode spacing characters with a regular space
+            .replace(/[\u00A0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/g, " ")
+            .replace(/–/g, '-')      // En-dash -> hyphen
+            .replace(/—/g, '-')      // Em-dash -> hyphen
+            .replace(/’/g, "'")      // Smart quote -> quote
+            .replace(/“/g, '"')      // Smart quote -> double quote
+            .replace(/”/g, '"');     // Smart quote -> double quote
+
+        for (const char of cleanText) {
+            let code = char.charCodeAt(0);
+
+            // Handle specific currency symbols if needed, basic ASCII fallback for now
+            // Euro symbol
+            if (code === 0x20AC) code = 0x3F; // Euro often not supported in basic codepage, use ? or 'E'
+
+            if (code >= 128) {
+                console.warn(`[Epson] Non-ASCII char found: '${char}' (Code: ${code}) -> converting to ' '`);
+                code = 0x20; // Default fallback to space instead of '?' for safety
+            }
+
+            buffer.push(code);
         }
     }
 
@@ -185,6 +253,13 @@ class EpsonNetworkPrinter {
         if (!el) return { header: "", items: [], totals: [], footer: "" };
 
         const result = {
+            companyName: "",
+            companyPhone: "",
+            companyEmail: "",
+            companyWebsite: "",
+            orderNumber: "", // Tracking number (e.g. "1")
+            orderName: "",   // Full ref (e.g. "Order 00001...")
+            date: "",
             header: "",
             items: [],
             totals: [],
@@ -194,10 +269,64 @@ class EpsonNetworkPrinter {
         // Try to extract structured data from receipt HTML
         const clone = el.cloneNode(true);
 
-        // Get header (usually first section with store name)
+        // --- Extract Company Info ---
+        const contactEl = clone.querySelector('.pos-receipt-contact');
+        if (contactEl) {
+            const divs = contactEl.querySelectorAll('div');
+            divs.forEach(div => {
+                const text = div.textContent.trim();
+                if (text.startsWith('Tel:')) {
+                    result.companyPhone = text.replace('Tel:', '').trim();
+                } else if (text.includes('@')) {
+                    result.companyEmail = text;
+                } else if (text.includes('http') || text.includes('www')) {
+                    result.companyWebsite = text;
+                }
+            });
+
+            if (divs.length > 0) {
+                const firstText = divs[0].textContent.trim();
+                if (firstText && !firstText.startsWith('Tel:') && !firstText.includes('@')) {
+                    result.companyName = firstText;
+                }
+            }
+        }
+
+        // Fallback for header text
         const headerEl = clone.querySelector('.pos-receipt-header, .receipt-header, header');
         if (headerEl) {
             result.header = headerEl.textContent.trim().replace(/\s+/g, ' ');
+            if (result.companyName) result.header = result.header.replace(result.companyName, '');
+            if (result.companyPhone) result.header = result.header.replace('Tel:' + result.companyPhone, '');
+        }
+
+        // --- Extract Order Info ---
+
+        // 1. Tracking Number (e.g. "1") - preferred "Order Number"
+        const trackingEl = clone.querySelector('.tracking-number, .pos-receipt-title');
+        if (trackingEl) {
+            result.orderNumber = trackingEl.textContent.trim();
+        }
+
+        // 2. Full Order Name fallback
+        const orderNameEl = clone.querySelector('.pos-receipt-order-data, #order-date');
+        const allText = clone.textContent;
+        const orderMatch = allText.match(/Order\s[\w\d-]+/);
+        if (orderMatch) {
+            result.orderName = orderMatch[0];
+        } else {
+            const potentialOrderEls = clone.querySelectorAll('.pos-receipt-order-data');
+            potentialOrderEls.forEach(el => {
+                if (el.textContent.includes('Order')) {
+                    result.orderName = el.textContent.trim();
+                }
+            });
+        }
+
+        // Date
+        const dateEl = clone.querySelector('#order-date');
+        if (dateEl) {
+            result.date = dateEl.textContent.trim();
         }
 
         // Get order lines
@@ -264,8 +393,27 @@ class EpsonNetworkPrinter {
         return text.replace(/\n{3,}/g, "\n\n").trim() + "\n";
     }
 
-    openCashbox() {
-        console.log("Epson cash drawer not implemented");
+    async openCashbox() {
+        console.log(`EpsonNetworkPrinter (${this.printerType}).openCashbox called`);
+        try {
+            // Pulse command: ESC p 0 5 5 (Open Pulse)
+            // 0x1B, 0x70, 0x00, 0x05, 0x05
+            const payload = [0x1B, 0x70, 0x00, 0x05, 0x05];
+
+            console.log(`Sending cash drawer pulse to ${this.printerType} printer:`, this.printerIp);
+
+            const result = await this.orm.call("pos.config", "action_print_to_epson", [
+                this.printerIp,
+                this.printerPort,
+                payload,
+            ]);
+
+            console.log("Cash drawer result:", result);
+            return result.status === "success";
+        } catch (error) {
+            console.error("Error opening cash drawer:", error);
+            return false;
+        }
     }
 }
 
@@ -315,6 +463,12 @@ patch(PosPrinterService.prototype, {
             const epsonPrinter = new EpsonNetworkPrinter(pos.config, orm, "pos");
             this.setPrinter(epsonPrinter);
 
+            // Handle Cash Drawer request
+            if (options.open_cashbox) {
+                console.log("=== Opening Cash Drawer via Epson POS Printer ===");
+                return await this.device.openCashbox();
+            }
+
             const printResult = await this.device.printReceipt(el);
             if (printResult.successful) {
                 return true;
@@ -334,8 +488,6 @@ patch(PosPrinterService.prototype, {
  * Patch the POS store to inject our Epson kitchen printer into the printers array.
  * This hooks into Odoo's preparation printer system.
  */
-import { PosStore } from "@point_of_sale/app/store/pos_store";
-
 patch(PosStore.prototype, {
     async after_load_server_data() {
         await super.after_load_server_data(...arguments);
@@ -359,6 +511,66 @@ patch(PosStore.prototype, {
                 console.error("ORM not available for kitchen printer setup");
             }
         }
+    },
+
+    /**
+     * Override printReceipt to also print to the Epson kitchen printer.
+     * By default, Odoo only prints to the main POS printer (this.printer).
+     * We add functionality to also print to the Epson kitchen printer if configured.
+     */
+    async printReceipt(options = {}) {
+        console.log("=== Epson printReceipt patch called ===");
+
+        // First, call the original printReceipt to print to POS printer
+        const result = await super.printReceipt(options);
+        console.log("POS printer result:", result);
+
+        // Now also print to Epson kitchen printer if enabled
+        const kitchenEnabled = this.config?.epson_kitchen_printer_chk;
+        const kitchenIp = this.config?.epson_kitchen_printer_ip;
+
+        console.log("Kitchen enabled:", kitchenEnabled);
+        console.log("Kitchen IP:", kitchenIp);
+
+        if (kitchenEnabled && kitchenIp) {
+            console.log("=== Printing full receipt to Epson kitchen printer ===");
+
+            try {
+                const order = options.order || this.get_order();
+                // Static import used instead of dynamic import
+
+                // Use the printer service's renderer to render the receipt
+                const renderer = this.env.services.renderer;
+                const receiptEl = await renderer.toHtml(
+                    OrderReceipt,
+                    {
+                        data: this.orderExportForPrinting(order),
+                        formatCurrency: this.env.utils.formatCurrency,
+                        basic_receipt: options.basic || false,
+                    }
+                );
+                console.log("Receipt rendered for kitchen");
+
+                // Create and use the Epson kitchen printer directly
+                const orm = this.env.services.orm;
+                const kitchenPrinter = new EpsonNetworkPrinter(this.config, orm, "kitchen");
+
+                console.log("Sending to kitchen printer:", kitchenIp);
+                const printResult = await kitchenPrinter.printReceipt(receiptEl);
+
+                if (printResult.successful) {
+                    console.log("Kitchen printer: success");
+                } else {
+                    console.warn("Kitchen printer failed:", printResult.message);
+                }
+            } catch (error) {
+                console.error("Error printing to kitchen printer:", error);
+            }
+        } else {
+            console.log("Kitchen printing skipped - not configured");
+        }
+
+        return result;
     },
 });
 
