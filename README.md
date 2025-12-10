@@ -1,44 +1,80 @@
-# Odoo POS Epson Printer Integration - User Guide
+# Odoo POS Epson Network Printer - Dual Printer Support
 
-This module enables direct printing from Odoo POS to an Epson Network Printer using ESC/POS commands.
+This module enables direct printing from Odoo POS to Epson Network Printers using ePOS/ESC/POS protocol.
+
+## Features
+
+- **POS Receipt Printer**: Print customer receipts at the Point of Sale
+- **Kitchen Printer**: Print preparation orders to a kitchen printer
 
 ## Installation
 
-1.  **Deploy Code**: Ensure the `pos_epson_printer` directory is in your Odoo addons path.
-2.  **Update App List**: Log in to Odoo as Administrator, enable Developer Mode, go to **Apps**, click **"Update App List"**.
-3.  **Install**: Search for "POS Epson Printer Integration" and click **Activate**.
+1. Deploy the `pos_epson_network` directory to your Odoo addons path.
+2. Update App List in Odoo (Apps > Update App List).
+3. Install/Upgrade "Epson Network Printer (Direct)".
 
 ## Configuration
 
 > [!IMPORTANT]
-> The Odoo Server itself must be able to reach the Printer's IP address.
-> If using Odoo.sh or a Cloud Server, you might need a VPN or a local Proxy (IoT Box) mechanism if the printer is behind a NAT/Firewall. This module assumes **Direct Network Visibility** between Odoo Server and Printer.
+> The Odoo Server must have network access to the printer IP addresses.
 
-1.  Go to **Point of Sale** -> **Configuration** -> **Settings**.
-2.  Select your POS Configuration (e.g., "Shop").
-3.  Scroll to the **Connected Devices** / **Other Devices** section.
-4.  Enable **"Epson Network Printer"**.
-5.  Enter the **Printer IP Address** (e.g., `192.168.1.100`) and **Port** (default `9100`).
-6.  Save the settings.
+1. Go to **Point of Sale** → **Configuration** → **Settings**.
+2. Select your POS Configuration.
+3. Scroll to **Connected Devices** section.
 
-## Hardware Setup
+### POS Receipt Printer
+- Enable **"Epson POS Printer"**
+- Enter the **IP Address** (e.g., `192.168.1.50`)
+- Set the **Port** (default `80` for ePOS)
 
--   **Printer**: Epson TM-T88, TM-T20, or compatible ESC/POS thermal printer with an Ethernet/WiFi interface.
--   **Network**: 
-    -   Assign a Static IP to the printer.
-    -   Ensure port 9100 is open.
+### Kitchen Printer
+- Enable **"Epson Kitchen Printer"**
+- Enter the **IP Address** (e.g., `192.168.1.51`)
+- Set the **Port** (default `80` for ePOS)
+
+## Hardware Requirements
+
+- Epson TM-T88, TM-T20, or compatible ESC/POS thermal printer with Ethernet/WiFi
+- Static IP assigned to each printer
+- Port 80 (ePOS) or 9100 (raw) open
 
 ## Usage
 
-1.  Open the **Point of Sale** session.
-2.  Create an order and proceed to payment.
-3.  Click **"Validate"**.
-4.  The system will automatically generate ESC/POS commands and send them to the printer via the Odoo Server.
-5.  If successful, the receipt will print and cut.
-6.  If failed, an error popup will appear on the POS screen.
+### Receipt Printing
+1. Open POS, create an order, complete payment
+2. Receipt automatically prints to the POS printer
 
-## Technical Details
+### Kitchen Order Printing
+1. Add products to an order
+2. When order is sent to preparation, it prints to the kitchen printer
 
--   **Protocol**: Socket-based TCP/IP (Raw).
--   **Format**: ESC/POS (Text, Bold, Cut).
--   **Architecture**: POS Client (JS) -> RPC -> Odoo Server (Python) -> Socket -> Printer.
+## What Gets Printed
+
+### POS Printer (Customer Receipt)
+The full customer receipt including:
+- Store name and address
+- Order number and date/time
+- Itemized list with prices
+- Subtotal, taxes, and total
+- Payment method used
+- Customer info (if applicable)
+
+### Kitchen Printer (Preparation Ticket)
+A kitchen preparation ticket showing:
+- Table number (restaurant mode)
+- Order tracking number
+- Time and employee name
+- **New items** to prepare
+- **Cancelled items** (if any)
+- **Notes** and modifications
+- Does NOT include prices or payment info
+
+## Technical Architecture
+
+```
+POS Client (JS) → RPC → Odoo Server (Python) → HTTP/Socket → Printer
+```
+
+- **ePOS-Print API**: Primary method (HTTP port 80)
+- **Raw Socket**: Fallback method (port 9100)
+

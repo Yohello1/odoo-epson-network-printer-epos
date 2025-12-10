@@ -6,7 +6,8 @@
         <field name="inherit_id" ref="point_of_sale.res_config_settings_view_form"/>
         <field name="arch" type="xml">
             <xpath expr="//setting[@id='pos_other_devices']" position="after">
-                <setting id="pos_epson_network_printer" string="Epson Network Printer (Proxy)" help="Connect to an Epson Thermal Printer via Odoo Server Proxy">
+                <!-- POS Receipt Printer -->
+                <setting id="pos_epson_network_printer" string="Epson POS Printer" help="Print receipts to an Epson Network Printer at the Point of Sale">
                     <field name="pos_epson_printer_chk"/>
                     <div class="content-group" invisible="not pos_epson_printer_chk">
                         <div class="row mt16">
@@ -16,6 +17,20 @@
                         <div class="row">
                             <label string="Port" for="pos_epson_printer_port" class="col-lg-4 o_light_label"/>
                             <field name="pos_epson_printer_port"/>
+                        </div>
+                    </div>
+                </setting>
+                <!-- Kitchen Printer -->
+                <setting id="pos_epson_kitchen_printer" string="Epson Kitchen Printer" help="Print preparation orders to an Epson Network Printer in the kitchen">
+                    <field name="pos_epson_kitchen_printer_chk"/>
+                    <div class="content-group" invisible="not pos_epson_kitchen_printer_chk">
+                        <div class="row mt16">
+                            <label string="IP Address" for="pos_epson_kitchen_printer_ip" class="col-lg-4 o_light_label"/>
+                            <field name="pos_epson_kitchen_printer_ip" placeholder="e.g. 192.168.1.51"/>
+                        </div>
+                        <div class="row">
+                            <label string="Port" for="pos_epson_kitchen_printer_port" class="col-lg-4 o_light_label"/>
+                            <field name="pos_epson_kitchen_printer_port"/>
                         </div>
                     </div>
                 </setting>

@@ -10,23 +10,44 @@ _logger = logging.getLogger(__name__)
 class PosConfig(models.Model):
     _inherit = 'pos.config'
 
+    # POS Receipt Printer
     epson_printer_chk = fields.Boolean(
-        string='Epson Network Printer',
-        help="Enable printing to a network connected Epson printer."
+        string='Epson POS Printer',
+        help="Enable printing receipts to a network connected Epson printer at the POS."
     )
     epson_printer_ip = fields.Char(
-        string='Printer IP Address',
-        help="IP address or hostname of the Epson printer."
+        string='POS Printer IP Address',
+        help="IP address or hostname of the Epson printer at the Point of Sale."
     )
     epson_printer_port = fields.Integer(
-        string='Printer Port',
+        string='POS Printer Port',
         default=80,
         help="HTTP port of the Epson printer (default 80 for ePOS)."
     )
     epson_device_id = fields.Char(
-        string='Device ID',
+        string='POS Device ID',
         default='local_printer',
         help="Device ID for ePOS-Print (usually 'local_printer')."
+    )
+
+    # Kitchen Printer
+    epson_kitchen_printer_chk = fields.Boolean(
+        string='Epson Kitchen Printer',
+        help="Enable printing preparation orders to a network connected Epson printer in the kitchen."
+    )
+    epson_kitchen_printer_ip = fields.Char(
+        string='Kitchen Printer IP Address',
+        help="IP address or hostname of the Epson printer in the kitchen."
+    )
+    epson_kitchen_printer_port = fields.Integer(
+        string='Kitchen Printer Port',
+        default=80,
+        help="HTTP port of the kitchen Epson printer (default 80 for ePOS)."
+    )
+    epson_kitchen_device_id = fields.Char(
+        string='Kitchen Device ID',
+        default='local_printer',
+        help="Device ID for kitchen ePOS-Print (usually 'local_printer')."
     )
 
     @api.model

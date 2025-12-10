@@ -11,24 +11,37 @@ console.log("=== Epson Network Printer Module Loaded ===");
  * directly to a network printer via the Odoo server proxy.
  */
 class EpsonNetworkPrinter {
-    constructor(config, orm) {
+    constructor(config, orm, printerType = "pos") {
         this.config = config;
         this.orm = orm;
-        console.log("EpsonNetworkPrinter created with config:", config);
+        this.printerType = printerType; // 'pos' or 'kitchen'
+        console.log(`EpsonNetworkPrinter (${printerType}) created with config:`, config);
+    }
+
+    get printerIp() {
+        return this.printerType === "kitchen"
+            ? this.config.epson_kitchen_printer_ip
+            : this.config.epson_printer_ip;
+    }
+
+    get printerPort() {
+        return this.printerType === "kitchen"
+            ? this.config.epson_kitchen_printer_port
+            : this.config.epson_printer_port;
     }
 
     /**
      * Send the receipt to the Epson printer via the server.
      */
     async printReceipt(receipt) {
-        console.log("EpsonNetworkPrinter.printReceipt called");
+        console.log(`EpsonNetworkPrinter (${this.printerType}).printReceipt called`);
         try {
             const payload = this._generateEscPosPayload(receipt);
-            console.log("Sending to printer:", this.config.epson_printer_ip, ":", this.config.epson_printer_port);
+            console.log(`Sending to ${this.printerType} printer:`, this.printerIp, ":", this.printerPort);
 
             const result = await this.orm.call("pos.config", "action_print_to_epson", [
-                this.config.epson_printer_ip,
-                this.config.epson_printer_port,
+                this.printerIp,
+                this.printerPort,
                 payload,
             ]);
 
@@ -100,6 +113,23 @@ class EpsonNetworkPrinter {
 }
 
 /**
+ * Kitchen printer wrapper that mimics the structure expected by Odoo's 
+ * preparation printer system.
+ */
+class EpsonKitchenPrinterWrapper {
+    constructor(config, orm) {
+        this.config = {
+            product_categories_ids: [], // Empty = print all categories
+        };
+        this._printer = new EpsonNetworkPrinter(config, orm, "kitchen");
+    }
+
+    async printReceipt(receipt) {
+        return await this._printer.printReceipt(receipt);
+    }
+}
+
+/**
  * Patch PosPrinterService to use EpsonNetworkPrinter when enabled.
  */
 patch(PosPrinterService.prototype, {
@@ -114,7 +144,7 @@ patch(PosPrinterService.prototype, {
         console.log("epson_printer_ip:", pos?.config?.epson_printer_ip);
 
         if (pos?.config?.epson_printer_chk && pos.config.epson_printer_ip) {
-            console.log("=== Using Epson Network Printer ===");
+            console.log("=== Using Epson POS Printer ===");
 
             // Get ORM service
             const orm = pos.env?.services?.orm || pos.data?.orm;
@@ -125,7 +155,7 @@ patch(PosPrinterService.prototype, {
                 return await super.printHtml(el, options);
             }
 
-            const epsonPrinter = new EpsonNetworkPrinter(pos.config, orm);
+            const epsonPrinter = new EpsonNetworkPrinter(pos.config, orm, "pos");
             this.setPrinter(epsonPrinter);
 
             const printResult = await this.device.printReceipt(el);
@@ -143,4 +173,36 @@ patch(PosPrinterService.prototype, {
     },
 });
 
-console.log("=== Epson Network Printer Patch Applied ===");
+/**
+ * Patch the POS store to inject our Epson kitchen printer into the printers array.
+ * This hooks into Odoo's preparation printer system.
+ */
+import { PosStore } from "@point_of_sale/app/store/pos_store";
+
+patch(PosStore.prototype, {
+    async after_load_server_data() {
+        await super.after_load_server_data(...arguments);
+
+        // Inject Epson kitchen printer if enabled
+        if (this.config?.epson_kitchen_printer_chk && this.config?.epson_kitchen_printer_ip) {
+            console.log("=== Injecting Epson Kitchen Printer ===");
+
+            const orm = this.env?.services?.orm || this.data?.orm;
+            if (orm) {
+                const kitchenPrinter = new EpsonKitchenPrinterWrapper(this.config, orm);
+
+                // Add to the printers array that Odoo uses for preparation printing
+                if (!this.unwatched.printers) {
+                    this.unwatched.printers = [];
+                }
+                this.unwatched.printers.push(kitchenPrinter);
+
+                console.log("Epson Kitchen Printer injected. Total printers:", this.unwatched.printers.length);
+            } else {
+                console.error("ORM not available for kitchen printer setup");
+            }
+        }
+    },
+});
+
+console.log("=== Epson Network Printer Patches Applied ===");

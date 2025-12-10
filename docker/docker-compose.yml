@@ -1,0 +1,18 @@
+version: '3.8'
+
+services:
+  epson-serial-printer:
+    build: .
+    container_name: epson-serial-printer
+    restart: unless-stopped
+    ports:
+      - "80:80"  # ePOS API port (matches Odoo addon default)
+    environment:
+      - SERIAL_PORT=/dev/ttyUSB0
+      - SERIAL_BAUD=9600
+      - SERIAL_TIMEOUT=5
+    devices:
+      - /dev/ttyUSB0:/dev/ttyUSB0
+    # Uncomment if you have permission issues:
+    # privileged: true
+
