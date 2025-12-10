@@ -143,6 +143,12 @@ class PosConfig(models.Model):
         if not ip:
             return {'status': 'error', 'message': _('Printer IP is missing.')}
 
+        # If payload is a list (ESC/POS bytes), ALWAYS use Raw Socket (Port 9100)
+        # This prevents the ePOS XML conversion from corrupting the binary commands (bold, cut, etc.)
+        if isinstance(payload, list):
+            _logger.info("Binary payload detected (ESC/POS), using Raw Socket on port 9100")
+            return self._print_with_socket(ip, 9100, payload)
+
         # First try ePOS HTTP API (most likely to work since Uber uses it)
         result = self._print_with_epos_api(ip, port or 80, payload)
         
