@@ -8,61 +8,56 @@ Docker container that bridges HTTP requests to a serial-connected Epson printer.
 # Build and run
 docker-compose up -d
 
-# Test
-curl -X GET http://localhost/status
+# Check status (shows auto-detected device)
+curl http://localhost/status
+```
+
+## Auto-Detection
+
+By default, the container **automatically detects** USB serial devices:
+
+1. Scans `/dev/ttyUSB*` and `/dev/ttyACM*`
+2. Prefers devices with Epson vendor ID (`04b8`)
+3. Falls back to first available device
+4. Uses `SERIAL_PORT` as last resort
+
+**To disable auto-detection:**
+```yaml
+environment:
+  - AUTO_DETECT=false
+  - SERIAL_PORT=/dev/ttyUSB0
 ```
 
 ## Configuration
 
-Edit `docker-compose.yml` to configure:
-
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SERIAL_PORT` | `/dev/ttyUSB0` | Serial device path |
+| `AUTO_DETECT` | `true` | Auto-detect USB serial device |
+| `SERIAL_PORT` | `/dev/ttyUSB0` | Fallback serial device |
 | `SERIAL_BAUD` | `9600` | Baud rate |
 | `SERIAL_TIMEOUT` | `5` | Timeout in seconds |
 
-## Device Mapping
-
-Make sure your serial device is mapped in `docker-compose.yml`:
-
-```yaml
-devices:
-  - /dev/ttyUSB0:/dev/ttyUSB0
-```
-
-Common device paths:
-- USB-Serial: `/dev/ttyUSB0`, `/dev/ttyUSB1`
-- Built-in serial: `/dev/ttyS0`, `/dev/ttyS1`
-
 ## Odoo Configuration
 
-In Odoo POS Settings, configure the printer:
+In Odoo POS Settings:
 - **IP**: Docker host IP (e.g., `192.168.1.100`)
-- **Port**: `80` (default, matches container)
-
-## Testing
-
-```bash
-# Print test page
-curl -X POST http://localhost:9100/print \
-  -H "Content-Type: application/json" \
-  -d '{"data": [27,64,72,101,108,108,111,10,29,86,66,0]}'
-```
+- **Port**: `80`
 
 ## Troubleshooting
 
-**Permission Denied on Serial Port:**
+**Check detected device:**
 ```bash
-# Add user to dialout group
-sudo usermod -a -G dialout $USER
-
-# Or run container as privileged
-# Uncomment 'privileged: true' in docker-compose.yml
+curl http://localhost/status
+# Returns: "OK - Serial port /dev/ttyUSB0 (auto-detected) available"
 ```
 
-**Find Serial Port:**
+**Container logs:**
 ```bash
-ls -la /dev/ttyUSB*
-dmesg | grep tty
+docker logs epson-serial-printer
 ```
+
+**List USB devices on host:**
+```bash
+ls -la /dev/ttyUSB* /dev/ttyACM* 2>/dev/null
+```
+

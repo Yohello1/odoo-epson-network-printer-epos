@@ -6,13 +6,13 @@ services:
     container_name: epson-serial-printer
     restart: unless-stopped
     ports:
-      - "80:80"  # ePOS API port (matches Odoo addon default)
+      - "80:80" # ePOS API port (matches Odoo addon default)
     environment:
-      - SERIAL_PORT=/dev/ttyUSB0
+      - AUTO_DETECT=true # Auto-detect USB serial device
+      - SERIAL_PORT=/dev/ttyUSB0 # Fallback if auto-detect fails
       - SERIAL_BAUD=9600
       - SERIAL_TIMEOUT=5
-    devices:
-      - /dev/ttyUSB0:/dev/ttyUSB0
-    # Uncomment if you have permission issues:
-    # privileged: true
-
+    volumes:
+      - /dev:/dev # Map all devices for auto-detection
+      - /sys:/sys:ro # Read-only access to sysfs for vendor detection
+    privileged: true # Required for device access

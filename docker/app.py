@@ -6,14 +6,16 @@ A simple HTTP server that receives ePOS-Print XML or raw ESC/POS commands
 and forwards them to a serial-connected Epson printer.
 
 Environment Variables:
-    SERIAL_PORT: Serial port device (default: /dev/ttyUSB0)
+    SERIAL_PORT: Serial port device (default: auto-detect, fallback /dev/ttyUSB0)
     SERIAL_BAUD: Baud rate (default: 9600)
     SERIAL_TIMEOUT: Timeout in seconds (default: 5)
     HTTP_PORT: HTTP server port (default: 80)
+    AUTO_DETECT: Enable auto-detection of serial port (default: true)
 """
 
 import os
 import re
+import glob
 import logging
 from flask import Flask, request, Response
 import serial
@@ -25,25 +27,80 @@ logger = logging.getLogger(__name__)
 app = Flask(__name__)
 
 # Serial port configuration from environment
-SERIAL_PORT = os.getenv('SERIAL_PORT', '/dev/ttyUSB0')
+SERIAL_PORT_MANUAL = os.getenv('SERIAL_PORT', '/dev/ttyUSB0')
 SERIAL_BAUD = int(os.getenv('SERIAL_BAUD', '9600'))
 SERIAL_TIMEOUT = int(os.getenv('SERIAL_TIMEOUT', '5'))
+AUTO_DETECT = os.getenv('AUTO_DETECT', 'true').lower() in ('true', '1', 'yes')
+
+# Known Epson USB vendor IDs
+EPSON_VENDOR_IDS = ['04b8']  # Epson's USB vendor ID
+
+
+def auto_detect_serial_port():
+    """
+    Auto-detect USB serial ports, preferring Epson printers.
+    Returns the best candidate port or None.
+    """
+    candidates = []
+    
+    # Scan for USB serial devices
+    patterns = ['/dev/ttyUSB*', '/dev/ttyACM*', '/dev/serial/by-id/*']
+    for pattern in patterns:
+        candidates.extend(glob.glob(pattern))
+    
+    if not candidates:
+        logger.warning("No USB serial devices found")
+        return None
+    
+    logger.info(f"Found serial devices: {candidates}")
+    
+    # Try to identify Epson printers via sysfs (if available)
+    for device in candidates:
+        try:
+            # For /dev/ttyUSB0, check /sys/class/tty/ttyUSB0/device/
+            if '/dev/tty' in device:
+                tty_name = os.path.basename(device)
+                vendor_path = f"/sys/class/tty/{tty_name}/device/../idVendor"
+                if os.path.exists(vendor_path):
+                    with open(vendor_path) as f:
+                        vendor_id = f.read().strip().lower()
+                    if vendor_id in EPSON_VENDOR_IDS:
+                        logger.info(f"Found Epson device: {device} (vendor: {vendor_id})")
+                        return device
+        except Exception as e:
+            logger.debug(f"Could not check vendor for {device}: {e}")
+    
+    # If no Epson found, return first available
+    logger.info(f"Using first available device: {candidates[0]}")
+    return candidates[0]
+
+
+def get_serial_port():
+    """Get the serial port to use, with auto-detection if enabled."""
+    if AUTO_DETECT:
+        detected = auto_detect_serial_port()
+        if detected:
+            return detected
+        logger.warning(f"Auto-detect failed, falling back to {SERIAL_PORT_MANUAL}")
+    return SERIAL_PORT_MANUAL
 
 
 def get_serial_connection():
     """Create a serial connection to the printer."""
+    port = get_serial_port()
     try:
         ser = serial.Serial(
-            port=SERIAL_PORT,
+            port=port,
             baudrate=SERIAL_BAUD,
             bytesize=serial.EIGHTBITS,
             parity=serial.PARITY_NONE,
             stopbits=serial.STOPBITS_ONE,
             timeout=SERIAL_TIMEOUT
         )
+        logger.info(f"Connected to serial port: {port}")
         return ser
     except serial.SerialException as e:
-        logger.error(f"Failed to open serial port {SERIAL_PORT}: {e}")
+        logger.error(f"Failed to open serial port {port}: {e}")
         return None
 
 
@@ -189,16 +246,20 @@ def raw_print():
 @app.route('/', methods=['GET'])
 def status():
     """Health check endpoint."""
+    port = get_serial_port()
     ser = get_serial_connection()
     if ser:
         ser.close()
-        return Response(f"OK - Serial port {SERIAL_PORT} available", status=200)
+        auto_msg = " (auto-detected)" if AUTO_DETECT else ""
+        return Response(f"OK - Serial port {port}{auto_msg} available", status=200)
     else:
-        return Response(f"ERROR - Cannot open {SERIAL_PORT}", status=503)
+        return Response(f"ERROR - Cannot open {port}", status=503)
 
 
 if __name__ == '__main__':
-    port = int(os.getenv('HTTP_PORT', '80'))
-    logger.info(f"Starting Epson Serial Print Server on port {port}")
-    logger.info(f"Serial port: {SERIAL_PORT} at {SERIAL_BAUD} baud")
-    app.run(host='0.0.0.0', port=port)
+    http_port = int(os.getenv('HTTP_PORT', '80'))
+    serial_port = get_serial_port()
+    logger.info(f"Starting Epson Serial Print Server on port {http_port}")
+    logger.info(f"Serial port: {serial_port} at {SERIAL_BAUD} baud")
+    logger.info(f"Auto-detect: {'enabled' if AUTO_DETECT else 'disabled'}")
+    app.run(host='0.0.0.0', port=http_port)
