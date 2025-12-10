@@ -20,6 +20,11 @@ class ResConfigSettings(models.TransientModel):
         readonly=False,
         string='POS Printer Port',
     )
+    pos_epson_receipt_logo = fields.Binary(
+        related='pos_config_id.epson_receipt_logo',
+        readonly=False,
+        string='Receipt Logo',
+    )
 
     # Kitchen Printer
     pos_epson_kitchen_printer_chk = fields.Boolean(
@@ -37,3 +42,4 @@ class ResConfigSettings(models.TransientModel):
         readonly=False,
         string='Kitchen Printer Port',
     )
+

@@ -36,7 +36,18 @@ class EpsonNetworkPrinter {
     async printReceipt(receipt) {
         console.log(`EpsonNetworkPrinter (${this.printerType}).printReceipt called`);
         try {
-            const payload = this._generateEscPosPayload(receipt);
+            // Fetch logo ESC/POS data from backend (only for POS printer, not kitchen)
+            let logoData = [];
+            if (this.printerType === "pos" && this.config.id) {
+                try {
+                    logoData = await this.orm.call("pos.config", "get_logo_escpos_data", [this.config.id]);
+                    console.log(`Logo data received: ${logoData.length} bytes`);
+                } catch (e) {
+                    console.warn("Could not fetch logo data:", e);
+                }
+            }
+
+            const payload = this._generateEscPosPayload(receipt, logoData);
             console.log(`Sending to ${this.printerType} printer:`, this.printerIp, ":", this.printerPort);
 
             const result = await this.orm.call("pos.config", "action_print_to_epson", [
@@ -69,19 +80,165 @@ class EpsonNetworkPrinter {
         }
     }
 
-    _generateEscPosPayload(receiptEl) {
+    _generateEscPosPayload(receiptEl, logoData = []) {
         const buffer = [];
-        buffer.push(0x1b, 0x40); // ESC @ - Initialize
+        const PAPER_WIDTH = 42; // Characters for 80mm paper
 
-        const text = this._extractTextFromHtml(receiptEl);
+        // ESC @ - Initialize printer
+        buffer.push(0x1b, 0x40);
+
+        // Center align for logo
+        buffer.push(0x1b, 0x61, 0x01); // ESC a 1 - Center align
+
+        // Add logo if available (dynamic from Odoo)
+        if (logoData && logoData.length > 0) {
+            buffer.push(...logoData);
+            buffer.push(0x0a); // Line feed after logo
+        }
+
+        // Parse receipt HTML for structured data
+        const receiptData = this._parseReceiptHtml(receiptEl);
+
+        // Center align for header
+        buffer.push(0x1b, 0x61, 0x01); // ESC a 1 - Center align
+
+        // Bold on for header
+        buffer.push(0x1b, 0x45, 0x01); // ESC E 1 - Bold on
+
+        // Print header (store name, etc)
+        if (receiptData.header) {
+            this._addText(buffer, receiptData.header);
+            buffer.push(0x0a);
+        }
+
+        // Bold off
+        buffer.push(0x1b, 0x45, 0x00); // ESC E 0 - Bold off
+
+        // Left align for content
+        buffer.push(0x1b, 0x61, 0x00); // ESC a 0 - Left align
+
+        // Solid line separator
+        this._addSolidLine(buffer, PAPER_WIDTH);
+
+        // Print items with left/right alignment
+        for (const item of receiptData.items) {
+            const leftText = `${item.qty}x ${item.name}`;
+            const rightText = item.price;
+            this._addAlignedLine(buffer, leftText, rightText, PAPER_WIDTH);
+        }
+
+        // Solid line separator
+        this._addSolidLine(buffer, PAPER_WIDTH);
+
+        // Totals - right aligned
+        for (const total of receiptData.totals) {
+            this._addAlignedLine(buffer, total.label, total.value, PAPER_WIDTH);
+        }
+
+        // Solid line separator
+        this._addSolidLine(buffer, PAPER_WIDTH);
+
+        // Footer - centered
+        buffer.push(0x1b, 0x61, 0x01); // Center
+        if (receiptData.footer) {
+            this._addText(buffer, receiptData.footer);
+            buffer.push(0x0a);
+        }
+
+        // Feed and cut
+        buffer.push(0x0a, 0x0a, 0x0a);
+        buffer.push(0x1d, 0x56, 0x42, 0x00); // Full cut
+
+        return buffer;
+    }
+
+    _addText(buffer, text) {
         for (const char of text) {
             const code = char.charCodeAt(0);
             buffer.push(code < 128 ? code : 0x3f);
         }
+    }
 
-        buffer.push(0x0a, 0x0a, 0x0a); // Line feeds
-        buffer.push(0x1d, 0x56, 0x42, 0x00); // Full cut
-        return buffer;
+    _addSolidLine(buffer, width) {
+        // Use box drawing character for solid line (━ = 0x2501, but ASCII fallback is _)
+        // ESC/POS typically uses codepage, so we'll use underscores or equals
+        const line = "═".repeat(width);
+        for (const char of line) {
+            // Use equals sign as ASCII fallback
+            buffer.push(0x3d); // '='
+        }
+        buffer.push(0x0a);
+    }
+
+    _addAlignedLine(buffer, leftText, rightText, width) {
+        const maxLeft = width - rightText.length - 1;
+        const truncatedLeft = leftText.length > maxLeft
+            ? leftText.substring(0, maxLeft - 2) + ".."
+            : leftText;
+        const spaces = width - truncatedLeft.length - rightText.length;
+        const line = truncatedLeft + " ".repeat(Math.max(1, spaces)) + rightText;
+        this._addText(buffer, line);
+        buffer.push(0x0a);
+    }
+
+    _parseReceiptHtml(el) {
+        if (!el) return { header: "", items: [], totals: [], footer: "" };
+
+        const result = {
+            header: "",
+            items: [],
+            totals: [],
+            footer: ""
+        };
+
+        // Try to extract structured data from receipt HTML
+        const clone = el.cloneNode(true);
+
+        // Get header (usually first section with store name)
+        const headerEl = clone.querySelector('.pos-receipt-header, .receipt-header, header');
+        if (headerEl) {
+            result.header = headerEl.textContent.trim().replace(/\s+/g, ' ');
+        }
+
+        // Get order lines
+        const lineEls = clone.querySelectorAll('.orderline, .pos-receipt-orderline, tr.orderline');
+        lineEls.forEach(line => {
+            const qtyEl = line.querySelector('.qty, .pos-receipt-qty, td:first-child');
+            const nameEl = line.querySelector('.product-name, .pos-receipt-product-name, td:nth-child(2)');
+            const priceEl = line.querySelector('.price, .pos-receipt-price, td:last-child');
+
+            const qty = qtyEl ? qtyEl.textContent.trim() : "1";
+            const name = nameEl ? nameEl.textContent.trim() : line.textContent.trim();
+            const price = priceEl ? priceEl.textContent.trim() : "";
+
+            if (name) {
+                result.items.push({ qty, name, price });
+            }
+        });
+
+        // If no structured items found, fall back to text extraction
+        if (result.items.length === 0) {
+            const text = this._extractTextFromHtml(el);
+            result.items.push({ qty: "", name: text, price: "" });
+        }
+
+        // Get totals
+        const totalEls = clone.querySelectorAll('.pos-receipt-amount, .total-line, .subtotal');
+        totalEls.forEach(total => {
+            const label = total.querySelector('.label, td:first-child')?.textContent.trim() || "";
+            const value = total.querySelector('.value, td:last-child')?.textContent.trim() || total.textContent.trim();
+            if (label || value) {
+                result.totals.push({ label, value });
+            }
+        });
+
+        // Get footer
+        const footerEl = clone.querySelector('.pos-receipt-footer, .receipt-footer, footer');
+        if (footerEl) {
+            result.footer = footerEl.textContent.trim().replace(/\s+/g, ' ');
+        }
+
+        return result;
     }
 
     _extractTextFromHtml(el) {

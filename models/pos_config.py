@@ -1,6 +1,8 @@
 import socket
 import logging
 import requests
+import base64
+import io
 from odoo import fields, models, api, _
 from odoo.exceptions import UserError
 
@@ -30,6 +32,12 @@ class PosConfig(models.Model):
         help="Device ID for ePOS-Print (usually 'local_printer')."
     )
 
+    # Receipt Logo
+    epson_receipt_logo = fields.Binary(
+        string='Receipt Logo',
+        help="Logo image to print at the top of receipts. Best results with monochrome BMP/PNG, max 576px wide."
+    )
+
     # Kitchen Printer
     epson_kitchen_printer_chk = fields.Boolean(
         string='Epson Kitchen Printer',
@@ -49,6 +57,76 @@ class PosConfig(models.Model):
         default='local_printer',
         help="Device ID for kitchen ePOS-Print (usually 'local_printer')."
     )
+
+    @api.model
+    def get_logo_escpos_data(self, config_id):
+        """
+        Convert the receipt logo to ESC/POS raster format.
+        Returns a list of byte values that can be sent to the printer.
+        """
+        config = self.browse(config_id)
+        if not config.epson_receipt_logo:
+            return []
+
+        try:
+            from PIL import Image
+        except ImportError:
+            _logger.warning("Pillow not installed - logo printing disabled")
+            return []
+
+        try:
+            # Decode base64 image
+            image_data = base64.b64decode(config.epson_receipt_logo)
+            image = Image.open(io.BytesIO(image_data))
+
+            # Convert to monochrome (1-bit)
+            image = image.convert('L')  # Grayscale first
+            image = image.point(lambda x: 0 if x < 128 else 255, '1')  # Threshold to B&W
+
+            # Resize if too wide (max 576 for 80mm paper)
+            max_width = 576
+            if image.width > max_width:
+                ratio = max_width / image.width
+                new_height = int(image.height * ratio)
+                image = image.resize((max_width, new_height), Image.LANCZOS)
+
+            # Ensure width is multiple of 8
+            width = (image.width + 7) // 8 * 8
+            if width != image.width:
+                new_image = Image.new('1', (width, image.height), 1)
+                new_image.paste(image, (0, 0))
+                image = new_image
+
+            width_bytes = image.width // 8
+            height = image.height
+
+            # Build ESC/POS raster command
+            # GS v 0 - Print raster bit image
+            escpos_data = [
+                0x1D, 0x76, 0x30, 0x00,  # GS v 0 m
+                width_bytes & 0xFF, (width_bytes >> 8) & 0xFF,  # xL xH
+                height & 0xFF, (height >> 8) & 0xFF,  # yL yH
+            ]
+
+            # Add image data (1 = black, 0 = white in ESC/POS, but PIL is opposite)
+            pixels = list(image.getdata())
+            for y in range(height):
+                for x_byte in range(width_bytes):
+                    byte = 0
+                    for bit in range(8):
+                        x = x_byte * 8 + bit
+                        if x < len(pixels) // height:
+                            pixel_index = y * image.width + x
+                            if pixel_index < len(pixels) and pixels[pixel_index] == 0:
+                                byte |= (0x80 >> bit)
+                    escpos_data.append(byte)
+
+            _logger.info(f"Generated logo ESC/POS data: {len(escpos_data)} bytes")
+            return escpos_data
+
+        except Exception as e:
+            _logger.error(f"Error converting logo to ESC/POS: {e}")
+            return []
 
     @api.model
     def action_print_to_epson(self, ip, port, payload):

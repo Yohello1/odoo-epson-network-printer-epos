@@ -38,6 +38,23 @@ This module enables direct printing from Odoo POS to Epson Network Printers usin
 - Static IP assigned to each printer
 - Port 80 (ePOS) or 9100 (raw) open
 
+## Logo Setup
+
+Upload a logo directly in Odoo POS Settings:
+
+1. Go to **POS → Configuration → Settings**
+2. Enable **Epson POS Printer**
+3. Upload your logo in the **Receipt Logo** field
+
+**Logo requirements:**
+- Format: PNG or BMP
+- Width: Max 576 pixels (80mm paper) or 384 pixels (58mm paper)
+- Color: Works best with monochrome/black-and-white
+- Size: Keep small for faster printing
+
+> [!NOTE]
+> The logo is converted to ESC/POS raster format on-the-fly. Pillow (PIL) library must be installed on the Odoo server.
+
 ## Usage
 
 ### Receipt Printing

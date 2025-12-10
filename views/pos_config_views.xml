@@ -18,6 +18,11 @@
                             <label string="Port" for="pos_epson_printer_port" class="col-lg-4 o_light_label"/>
                             <field name="pos_epson_printer_port"/>
                         </div>
+                        <div class="row mt16">
+                            <label string="Receipt Logo" for="pos_epson_receipt_logo" class="col-lg-4 o_light_label"/>
+                            <field name="pos_epson_receipt_logo" widget="image" class="oe_avatar"/>
+                        </div>
+                        <div class="text-muted small">Upload a logo (PNG/BMP, max 576px wide)</div>
                     </div>
                 </setting>
                 <!-- Kitchen Printer -->
